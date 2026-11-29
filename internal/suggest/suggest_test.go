@@ -603,3 +603,47 @@ func TestBSDSedIRuleSuppressedOnEmptyExtension(t *testing.T) {
 		t.Errorf("bsd-sed-i-mandatory-arg fired on the explicit empty-extension form; got %v", got)
 	}
 }
+
+// An advisory's full text reaches a session once; after that the rule is
+// named in one line. Block rules are untouched (TestRunBlockingPath).
+func TestRunAdvisoryOncePerSession(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	run := func(sid string) string {
+		t.Helper()
+		payload := `{"tool_name":"Bash","tool_input":{"command":"head -n 100 file | tail -n 10"}`
+		if sid != "" {
+			payload += `,"session_id":"` + sid + `"`
+		}
+		var out bytes.Buffer
+		Run(nil, bytes.NewBufferString(payload+"}"), &out)
+		var got adviseOutput
+		if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+			t.Fatalf("output not valid JSON: %v (%q)", err, out.String())
+		}
+		return got.HookSpecificOutput.AdditionalContext
+	}
+	var fix string
+	for _, r := range Match("head -n 100 file | tail -n 10") {
+		if r.Name == "head-tail-range" {
+			fix = r.Fix
+		}
+	}
+	if fix == "" {
+		t.Fatal("fixture no longer trips head-tail-range")
+	}
+
+	first := run("s1")
+	if !strings.Contains(first, fix) {
+		t.Fatalf("first sighting must carry the full fix; got %q", first)
+	}
+	second := run("s1")
+	if strings.Contains(second, fix) || !strings.Contains(second, "head-tail-range") {
+		t.Errorf("repeat in the same session must name the rule without its text; got %q", second)
+	}
+	if other := run("s2"); !strings.Contains(other, fix) {
+		t.Errorf("a new session must get the full text; got %q", other)
+	}
+	if run("") == "" || !strings.Contains(run(""), fix) {
+		t.Error("with no session id every call gets the full text, as before")
+	}
+}
