@@ -30,6 +30,7 @@ import (
 
 type hookInput struct {
 	ToolName       string `json:"tool_name"`
+	SessionID      string `json:"session_id"`
 	PermissionMode string `json:"permission_mode"`
 	ToolInput      struct {
 		Command string `json:"command"`
@@ -170,11 +171,22 @@ func runInner(_ []string, stdin io.Reader, stdout io.Writer) int {
 		return 0
 	}
 
-	// Advisory-only path.
-	lines := make([]string, 0, len(hits)+2)
-	lines = append(lines, "[weir-suggest] antipattern(s) in this Bash command:")
-	for _, r := range advises {
-		lines = append(lines, fmt.Sprintf("- [%s] %s", r.Name, r.Fix))
+	// Advisory-only path. A rule's full text goes to a session once; a
+	// repeat is named in one line.
+	fresh, repeat := splitSeen(in.SessionID, advises)
+	var lines []string
+	if len(fresh) > 0 {
+		lines = append(lines, "[weir-suggest] antipattern(s) in this Bash command:")
+		for _, r := range fresh {
+			lines = append(lines, fmt.Sprintf("- [%s] %s", r.Name, r.Fix))
+		}
+	}
+	if len(repeat) > 0 {
+		names := make([]string, 0, len(repeat))
+		for _, r := range repeat {
+			names = append(names, r.Name)
+		}
+		lines = append(lines, fmt.Sprintf("[weir-suggest] again: %s (full text shown earlier this session).", strings.Join(names, ", ")))
 	}
 	lines = append(lines, "(Suggestion only — the command will run as-is.)")
 
