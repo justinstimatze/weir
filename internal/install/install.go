@@ -154,7 +154,31 @@ func eventList(settings map[string]any, event string) []any {
 	return list
 }
 
-// hasEntry returns true if settings.hooks.<event> contains a hook command == cmd.
+// innerCommand returns the command a hook runs, looking through the
+// `demurrage run [--sync|--async] -- '<cmd>'` wrapper demurrage rewrites
+// hooks into, so a wrapped weir hook still counts as weir's. Same parse as
+// demurrage's own splitWrapper (demurrage wrap.go).
+func innerCommand(c string) string {
+	for _, marker := range []string{" run -- ", " run --async -- ", " run --sync -- "} {
+		i := strings.Index(c, marker)
+		if i <= 0 {
+			continue
+		}
+		f := strings.Fields(c[:i])
+		if len(f) == 0 || !strings.HasSuffix(f[0], "demurrage") {
+			continue
+		}
+		q := c[i+len(marker):]
+		if len(q) < 2 || q[0] != '\'' || q[len(q)-1] != '\'' {
+			continue
+		}
+		return strings.ReplaceAll(q[1:len(q)-1], `'\''`, "'")
+	}
+	return c
+}
+
+// hasEntry returns true if settings.hooks.<event> contains a hook command
+// == cmd, bare or wrapped by demurrage.
 func hasEntry(settings map[string]any, event, cmd string) bool {
 	h, ok := settings["hooks"].(map[string]any)
 	if !ok {
@@ -166,7 +190,7 @@ func hasEntry(settings map[string]any, event, cmd string) bool {
 		hooks, _ := e["hooks"].([]any)
 		for _, hk := range hooks {
 			hm, _ := hk.(map[string]any)
-			if s, _ := hm["command"].(string); s == cmd {
+			if s, _ := hm["command"].(string); innerCommand(s) == cmd {
 				return true
 			}
 		}
@@ -189,7 +213,7 @@ func countWeirEntries(settings map[string]any, prefix string) int {
 			hooks, _ := e["hooks"].([]any)
 			for _, hk := range hooks {
 				hm, _ := hk.(map[string]any)
-				if s, _ := hm["command"].(string); strings.HasPrefix(s, prefix) {
+				if s, _ := hm["command"].(string); strings.HasPrefix(innerCommand(s), prefix) {
 					n++
 				}
 			}
@@ -225,7 +249,7 @@ func stripPrefix(settings map[string]any, prefix string) {
 			var keepHooks []any
 			for _, hk := range hooks {
 				hm, _ := hk.(map[string]any)
-				if s, _ := hm["command"].(string); !strings.HasPrefix(s, prefix) {
+				if s, _ := hm["command"].(string); !strings.HasPrefix(innerCommand(s), prefix) {
 					keepHooks = append(keepHooks, hk)
 				}
 			}
