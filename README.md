@@ -8,18 +8,19 @@ weir is a Claude Code addon that closes a specific gap: the model writes shell p
 
 weir was built to save wall time on large-file work by steering the model to faster tools, and token use was the second concern. An audit of one heavy user's transcripts found that it no longer does either on today's workload. What it still does well is catch a few commands that silently return a wrong answer.
 
-The audit covered 4,513 transcripts from 2026-10-31 to 2026-12-09 and 122,011 foreground Bash calls. The token figures cover the last 30 days of that window. Bash wall time is the gap between a call's `tool_use` timestamp and its result. Token cost is in input-token equivalents (cache writes at 1.25x or 2x, cache reads at 0.1x), the unit [demurrage](https://github.com/justinstimatze/demurrage) reports.
+The audit covered 4,513 transcripts from 2026-10-31 to 2026-12-09 and 122,174 foreground Bash calls. The token figures cover the last 30 days of that window. Bash wall time is the gap between a call's `tool_use` timestamp and its result. Token cost is in input-token equivalents (cache writes at 1.25x or 2x, cache reads at 0.1x), the unit [demurrage](https://github.com/justinstimatze/demurrage) reports.
 
 ### Wall time
 
 | | calls | total | p50 |
 |---|---:|---:|---:|
-| commands starting with `grep -r` | 625 | 0.61 h | 0.55 s |
+| all foreground Bash calls | 122,174 | 308 h | 0.99 s |
+| commands starting with `grep -r` | 316 | 0.28 h | 0.52 s |
 | commands starting with `rg` | 1,999 | 1.01 h | 0.43 s |
-| retry turns forced by weir blocks | 739 | 0.98 h | 3.5 s |
+| retry turns forced by weir blocks | 740 | 0.98 h | 3.5 s |
 | `weir suggest` hook latency, if all 122k calls paid the recorded p50 of 67 ms | | up to 2.3 h | |
 
-Searching is under a second either way, and all searches together are about 1.6 of the 307 hours spent in Bash. If `rg` made every `grep -r` instantly fast, it would save at most 0.6 hours in 40 days. weir's blocks alone cost more than that. The slow Bash calls (p99 around 150 s) are builds, test runs, API calls and polling loops. A `grep` or `sed` in them is a stage downstream of the slow part.
+A recursive search takes about half a second with either tool. If `rg` made every `grep -r` instantly fast, it would save at most 0.3 hours in 40 days, and weir's blocks alone cost more than three times that. Of the 308 hours, 259 went to the 12% of calls that ran longer than 10 s. In a random sample of 40 slow calls that contained `grep`, `find` or `sed`, every slow part was something else: a build, a test run, an API call, a heredoc script or a polling loop. These timestamps also include permission-prompt waits, and subagents running in parallel overlap, so the slow tail is inflated. Neither affects the medians.
 
 The large-file work weir was designed around predates these transcripts. The 2026-05 baseline below records only counts, so the wall-time case for that era can't be checked from what is on disk.
 
@@ -39,8 +40,8 @@ Bash results were 10.2% of input-side spend. The median result is 170 tokens and
 ### By rule family
 
 - **Style rules** (`grep-head-trim`, `uuoc`, `ls-grep`, `which-vs-command-v`, and others) cost about 11M a month and saved nothing. `grep P f | head -5` and `grep -m5 P f` print the same lines, and `head` already stops `grep` through SIGPIPE. The model also kept its habits: `grep-head-trim` fired about five times per session.
-- **Broad correctness rules** misfired often. 128 of `git-add-all`'s 187 blocks had explicit paths after `-A`. Most `pipe-eats-exit-status` blocks were interactive commands whose `tail` output already showed the failure.
-- **Narrow traps:** `rg -r` rewriting matches instead of recursing, `rg -h` printing help, `pkill -f` matching its own shell, and `gh run watch` exiting 0 on a failed run. These fired 38 times, cost about 1M, and each guarded a silent wrong answer. This part is worth keeping, and it fits in a dozen lines of any blocking hook.
+- **Broad correctness rules** misfired often. 128 of `git-add-all`'s 187 blocks had explicit paths after `-A`. 127 of `pipe-eats-exit-status`'s 190 blocks were `git push`, `commit`, `install` or test commands piped to `tail` in an interactive turn. There, the model reads the tail, which usually prints the error.
+- **Narrow traps:** `rg -r` rewriting matches instead of recursing, `rg -h` printing help, `pkill -f` matching its own shell, and `gh run watch` exiting 0 on a failed run. These fired 31 times, cost under 1M, and each guarded a silent wrong answer. This part is worth keeping, and it fits in a dozen lines of any blocking hook.
 
 ### Redesigns considered
 
