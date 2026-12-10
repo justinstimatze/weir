@@ -4,6 +4,53 @@
 
 weir is a Claude Code addon that closes a specific gap: the model writes shell pipelines fluently, but reaches for a 1995 toolbox.
 
+## Did it pay off? (December 2026)
+
+weir was built to save wall time on large-file work by steering the model to faster tools, and token use was the second concern. An audit of one heavy user's transcripts found that it no longer does either on today's workload. What it still does well is catch a few commands that silently return a wrong answer.
+
+The audit covered 4,513 transcripts from 2026-10-31 to 2026-12-09 and 122,174 foreground Bash calls. The token figures cover the last 30 days of that window. Bash wall time is the gap between a call's `tool_use` timestamp and its result. Token cost is in input-token equivalents (cache writes at 1.25x or 2x, cache reads at 0.1x), the unit [demurrage](https://github.com/justinstimatze/demurrage) reports.
+
+### Wall time
+
+| | calls | total | p50 |
+|---|---:|---:|---:|
+| all foreground Bash calls | 122,174 | 308 h | 0.99 s |
+| commands starting with `grep -r` | 316 | 0.28 h | 0.52 s |
+| commands starting with `rg` | 1,999 | 1.01 h | 0.43 s |
+| retry turns forced by weir blocks | 740 | 0.98 h | 3.5 s |
+| `weir suggest` hook latency, if all 122k calls paid the recorded p50 of 67 ms | | up to 2.3 h | |
+
+A recursive search takes about half a second with either tool. If `rg` made every `grep -r` instantly fast, it would save at most 0.3 hours in 40 days, and weir's blocks alone cost more than three times that. Of the 308 hours, 259 went to the 12% of calls that ran longer than 10 s. In a random sample of 40 slow calls that contained `grep`, `find` or `sed`, every slow part was something else: a build, a test run, an API call, a heredoc script or a polling loop. These timestamps also include permission-prompt waits, and subagents running in parallel overlap, so the slow tail is inflated. Neither affects the medians.
+
+The large-file work weir was designed around predates these transcripts. The 2026-05 baseline below records only counts, so the wall-time case for that era can't be checked from what is on disk.
+
+### Tokens
+
+| item | 30 days |
+|---|---:|
+| advisory text injected by `weir suggest` (13,246 fires, about 77 tokens each) | 6.4M |
+| extra model turn after each of 703 blocks (mean 25.6k) | 18.0M |
+| `weir inject` session-start context | 1.2M |
+| **total** | **about 26M, 0.75% of input-side spend** |
+
+A block costs a whole model turn, because the model reads the refusal and sends the command again on top of its full context. Accounting that sums each hook's injected text can't see that turn. That's why weir measured 7.6M by that accounting and felt heavier than all other hooks combined. Every blocking PreToolUse hook carries the same hidden cost.
+
+Bash results were 10.2% of input-side spend. The median result is 170 tokens and p99 is 4.7k, and Claude Code's 30k-character output cap bounds every one of them. Most of that spend is the model reading files (`sed -n`, `cat`, `git show`, about 155M) and searching (about 61M). Identical commands re-run in the same session cost 1.5M. A different choice of shell idiom shrinks none of it.
+
+### By rule family
+
+- **Style rules** (`grep-head-trim`, `uuoc`, `ls-grep`, `which-vs-command-v`, and others) cost about 11M a month and saved nothing. `grep P f | head -5` and `grep -m5 P f` print the same lines, and `head` already stops `grep` through SIGPIPE. The model also kept its habits: `grep-head-trim` fired about five times per session.
+- **Broad correctness rules** misfired often. 128 of `git-add-all`'s 187 blocks had explicit paths after `-A`. 127 of `pipe-eats-exit-status`'s 190 blocks were `git push`, `commit`, `install` or test commands piped to `tail` in an interactive turn. There, the model reads the tail, which usually prints the error.
+- **Narrow traps:** `rg -r` rewriting matches instead of recursing, `rg -h` printing help, `pkill -f` matching its own shell, and `gh run watch` exiting 0 on a failed run. These fired 31 times, cost under 1M, and each guarded a silent wrong answer. This part is worth keeping, and it fits in a dozen lines of any blocking hook.
+
+### Redesigns considered
+
+- **Silent in-place rewrites** (PreToolUse `updatedInput`, which costs no tokens and no extra turn) need a real shell parser such as mvdan.cc/sh. They also need a closed template table and a re-parse after each splice, to check that the rewrite does no more than the original command did. That is a lot of assurance for a style win. The regex rewriter weir ships for bypass mode already gets this wrong: it turns `cat *.log | wc -l` into `< *.log wc -l`, which fails with "ambiguous redirect".
+- **A shell layer** of functions or a DEBUG trap loaded through `CLAUDE_ENV_FILE` was rejected:
+  - The DEBUG trap breaks `set -e`, clobbers `$_` and runs loops about 20x slower.
+  - Appending a status check to a command corrupts heredocs.
+  - Shadowing functions break `command -v`.
+
 ## The thesis
 
 Mining one user's JSONL session transcripts across dozens of project directories (the sanitized aggregate is in [`internal/measure/baseline.json`](internal/measure/baseline.json)):
@@ -47,7 +94,7 @@ Before each Bash invocation, weir lints the command against the rule table in [`
 - **Advisory** (default): the suggestion is injected as context; the command still runs. Used for rules whose rewrites have edge cases.
 - **Block**: weir refuses to run the command and shows the suggested rewrite; the model retries with the better form. Used only for *mechanically-safe* rewrites where the rewrite is lossless and unambiguous.
 
-Currently block: `uuoc` (`cat FILE | tool` → `tool FILE`) and `which-vs-command-v` (`which X` → `command -v X`). Everything else stays advisory.
+Currently block: `uuoc` (`cat FILE | tool` → `tool FILE`), `which-vs-command-v` (`which X` → `command -v X`), `git-add-all`, `pipe-eats-exit-status`, `rg-r-misfire-bundled`, `rg-h-is-help`, `pkill-f-self-match`, `gh-run-watch-exit-status`, and five `sd` rules. Everything else stays advisory.
 
 ```
 $ which python3
