@@ -206,8 +206,8 @@ func TestLoadUnresolvableIdentityFailsOpen(t *testing.T) {
 }
 
 func TestSanitizeCWD(t *testing.T) {
-	got := sanitizeCWD("/home/gas6amus/Documents/publicai/aipotluck.org")
-	want := "-home-gas6amus-Documents-publicai-aipotluck-org"
+	got := sanitizeCWD("/home/user/src/example.org")
+	want := "-home-user-src-example-org"
 	if got != want {
 		t.Errorf("sanitizeCWD() = %q, want %q", got, want)
 	}

@@ -679,7 +679,7 @@ var Rules = []Rule{
 	// cancelled by a third merge entering the same concurrency group; a watch on
 	// them reported exit 0, which was briefly taken as proof develop was green.
 	// `gh run view <id> --json conclusion` said `cancelled` for both. The
-	// underlying cancellation was CUR-1286; this rule is about the instrument
+	// underlying cancellation was a separate CI bug; this rule is about the instrument
 	// that failed to report it.
 	//
 	// Suppressed when the command already reads a conclusion, which is the
