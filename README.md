@@ -2,6 +2,8 @@
 
 > A barrier across a stream that's also the standard instrument for measuring its flow rate.
 
+> **Archived (December 2026).** weir is no longer developed. Measured on real sessions, it saved neither time nor tokens. The four rules worth keeping fit in a few lines of any blocking hook.
+
 weir is a Claude Code addon that closes a specific gap: the model writes shell pipelines fluently, but reaches for a 1995 toolbox.
 
 ## Did it pay off? (December 2026)
